@@ -1,0 +1,166 @@
+{
+  "frontend_profile": "hybrid",
+  "topology": "resources-v3",
+  "product": "goodmorning-infra",
+  "repository": "goodmorning-mx/goodmorning-infra",
+  "branch": "dev",
+  "development_domain": "dev.goodmorning-infra.goodmorning.mx",
+  "coolify_github_app_name": "goodmorning-mx-coolify",
+  "applications": [
+    {
+      "name": "api",
+      "role": "api",
+      "base_directory": "/backend",
+      "dockerfile": "/Dockerfile",
+      "port": 8000,
+      "domain": "https://api.dev.goodmorning-infra.goodmorning.mx",
+      "health_path": "/health",
+      "auto_deploy": true,
+      "environment": [
+        {
+          "key": "DATABASE_URL",
+          "source": "database_url",
+          "resource": "postgres",
+          "driver": "psycopg"
+        }
+      ]
+    },
+    {
+      "name": "frontend",
+      "role": "frontend",
+      "base_directory": "/frontend",
+      "dockerfile": "/Dockerfile",
+      "port": 80,
+      "domain": null,
+      "health_path": "/",
+      "auto_deploy": true,
+      "environment": [
+        {
+          "key": "VITE_API_URL",
+          "source": "literal",
+          "value": "/api"
+        },
+        {
+          "key": "VITE_BASE_PATH",
+          "source": "literal",
+          "value": "/app/"
+        }
+      ]
+    },
+    {
+      "name": "seo",
+      "role": "frontend",
+      "base_directory": "/seo",
+      "dockerfile": "/Dockerfile",
+      "port": 3000,
+      "domain": null,
+      "health_path": "/health",
+      "auto_deploy": true,
+      "environment": [
+        {
+          "key": "NEXT_PUBLIC_API_URL",
+          "source": "literal",
+          "value": "/api"
+        }
+      ]
+    },
+    {
+      "name": "frontend-gateway",
+      "role": "gateway",
+      "base_directory": "/gateway",
+      "dockerfile": "/Dockerfile",
+      "port": 80,
+      "domain": "https://dev.goodmorning-infra.goodmorning.mx",
+      "health_path": "/health",
+      "auto_deploy": true,
+      "environment": [],
+      "dependencies": [
+        {
+          "type": "application",
+          "name": "frontend"
+        },
+        {
+          "type": "application",
+          "name": "seo"
+        },
+        {
+          "type": "application",
+          "name": "api"
+        }
+      ]
+    }
+  ],
+  "databases": [
+    {
+      "name": "postgres",
+      "engine": "postgresql",
+      "version": "16",
+      "image": "postgres:16-alpine",
+      "public": false,
+      "backup": true
+    }
+  ],
+  "redis": [],
+  "backup": {
+    "enabled": true,
+    "storage_uuid": "c1rrntk8wv4cf3tl3wqviwp3",
+    "frequency": "0 3 * * *",
+    "local_retention_count": 1,
+    "local_retention_days": 1,
+    "s3_retention_count": 7,
+    "s3_retention_days": 7,
+    "timeout_seconds": 1800
+  },
+  "connections": [
+    {
+      "target": "frontend-gateway",
+      "key": "REACT_UPSTREAM",
+      "source": {
+        "type": "application",
+        "resource": "frontend"
+      }
+    },
+    {
+      "target": "frontend-gateway",
+      "key": "NEXT_UPSTREAM",
+      "source": {
+        "type": "application",
+        "resource": "seo"
+      }
+    },
+    {
+      "target": "frontend-gateway",
+      "key": "API_UPSTREAM",
+      "source": {
+        "type": "application",
+        "resource": "api"
+      }
+    }
+  ],
+  "routing": {
+    "mode": "hybrid",
+    "host": "https://dev.goodmorning-infra.goodmorning.mx",
+    "gateway": {
+      "required": true,
+      "public_application": "frontend-gateway",
+      "routes": [
+        {
+          "path": "/",
+          "application": "seo"
+        },
+        {
+          "path": "/seo",
+          "application": "seo"
+        },
+        {
+          "path": "/app",
+          "application": "frontend"
+        },
+        {
+          "path": "/api",
+          "application": "api"
+        }
+      ]
+    }
+  }
+}
