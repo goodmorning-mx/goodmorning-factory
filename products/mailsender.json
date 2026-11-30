@@ -10,7 +10,7 @@
     {
       "name": "api",
       "role": "api",
-      "base_directory": "/backend",
+      "base_directory": "/services/mailsender/backend",
       "dockerfile": "/Dockerfile",
       "port": 8000,
       "domain": "https://api.dev.mailsender.goodmorning.mx",
@@ -22,6 +22,40 @@
           "source": "database_url",
           "resource": "postgres",
           "driver": "psycopg"
+        },
+        {
+          "key": "APP_ENV",
+          "source": "literal",
+          "value": "dev"
+        },
+        {
+          "key": "MAILSENDER_PROCESS",
+          "source": "literal",
+          "value": "api"
+        },
+        {
+          "key": "MAILSENDER_OPERATOR_TOKEN",
+          "source": "generated_secret"
+        },
+        {
+          "key": "MAILSENDER_EVENT_TOKEN",
+          "source": "generated_secret"
+        },
+        {
+          "key": "MAIL_SENDING_ENABLED",
+          "source": "literal",
+          "value": "true"
+        },
+        {
+          "key": "MAIL_TRANSPORT",
+          "source": "literal",
+          "value": "mailpit"
+        }
+      ],
+      "dependencies": [
+        {
+          "type": "database",
+          "name": "postgres"
         }
       ]
     },
@@ -67,7 +101,7 @@
     {
       "name": "frontend-gateway",
       "role": "gateway",
-      "base_directory": "/gateway",
+      "base_directory": "/services/mailsender/frontend",
       "dockerfile": "/Dockerfile",
       "port": 80,
       "domain": "https://dev.mailsender.goodmorning.mx",
@@ -86,6 +120,71 @@
         {
           "type": "application",
           "name": "api"
+        }
+      ]
+    },
+    {
+      "name": "mailpit",
+      "role": "worker",
+      "base_directory": "/services/mailsender/mailpit",
+      "dockerfile": "/Dockerfile",
+      "port": 8000,
+      "domain": null,
+      "health_path": "/",
+      "auto_deploy": true,
+      "environment": [],
+      "dependencies": []
+    },
+    {
+      "name": "worker",
+      "role": "worker",
+      "base_directory": "/services/mailsender/backend",
+      "dockerfile": "/Dockerfile",
+      "port": 8000,
+      "domain": null,
+      "health_path": "/health",
+      "auto_deploy": true,
+      "environment": [
+        {
+          "key": "DATABASE_URL",
+          "source": "database_url",
+          "resource": "postgres",
+          "driver": "psycopg"
+        },
+        {
+          "key": "APP_ENV",
+          "source": "literal",
+          "value": "dev"
+        },
+        {
+          "key": "MAILSENDER_PROCESS",
+          "source": "literal",
+          "value": "worker"
+        },
+        {
+          "key": "MAIL_SENDING_ENABLED",
+          "source": "literal",
+          "value": "true"
+        },
+        {
+          "key": "MAIL_TRANSPORT",
+          "source": "literal",
+          "value": "mailpit"
+        },
+        {
+          "key": "SMTP_PORT",
+          "source": "literal",
+          "value": "8000"
+        }
+      ],
+      "dependencies": [
+        {
+          "type": "database",
+          "name": "postgres"
+        },
+        {
+          "type": "application",
+          "name": "mailpit"
         }
       ]
     }
@@ -135,6 +234,14 @@
         "type": "application",
         "resource": "api"
       }
+    },
+    {
+      "target": "worker",
+      "key": "SMTP_URL",
+      "source": {
+        "type": "application",
+        "resource": "mailpit"
+      }
     }
   ],
   "routing": {
@@ -162,5 +269,6 @@
         }
       ]
     }
-  }
+  },
+  "expected_schema_revision": "202611300001"
 }
