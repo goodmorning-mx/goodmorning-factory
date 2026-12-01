@@ -30,6 +30,11 @@ EXPECTED_APPLICATIONS = {
     "mailsender-seo-dev",
     "mailsender-frontend-gateway-dev",
 }
+QUARANTINE_APPLICATION_NAMES = {
+    name: name.removesuffix("-dev") + "-duplicate-dev"
+    for name in EXPECTED_APPLICATIONS
+}
+CANONICAL_APPLICATION_NAMES = {value: key for key, value in QUARANTINE_APPLICATION_NAMES.items()}
 PUBLIC_DOMAINS = {
     "mailsender-api-dev": "https://api.dev.mailsender.goodmorning.mx",
     "mailsender-frontend-gateway-dev": "https://dev.mailsender.goodmorning.mx",
@@ -102,12 +107,16 @@ def _environment_details(api: CoolifyAPI, project_uuid: str, environment: dict[s
     return result
 
 
+def _canonical_app_name(name: str) -> str:
+    return CANONICAL_APPLICATION_NAMES.get(name, name)
+
+
 def _app_signature(environment: dict[str, Any]) -> list[tuple[str, str, str, str]]:
     applications = _resource_list(environment, "applications")
     signature = []
     for app in applications:
         signature.append((
-            str(app.get("name", "")),
+            _canonical_app_name(str(app.get("name", ""))),
             str(app.get("git_repository", "")),
             str(app.get("git_branch", "")),
             str(app.get("base_directory", "")),
@@ -126,20 +135,27 @@ def _verify_project_shape(
     *,
     allow_cleared_domains: bool = False,
     allow_renamed_database: bool = False,
+    allow_quarantined_apps: bool = False,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     environments = _environment_map(api, project_uuid)
     dev = _environment_details(api, project_uuid, environments["dev"])
     production = _environment_details(api, project_uuid, environments["production"])
     apps = _resource_list(dev, "applications")
-    if {str(app.get("name", "")) for app in apps} != EXPECTED_APPLICATIONS:
+    allowed_names = set(EXPECTED_APPLICATIONS)
+    if allow_quarantined_apps:
+        allowed_names |= set(QUARANTINE_APPLICATION_NAMES.values())
+    actual_names = {str(app.get("name", "")) for app in apps}
+    if len(apps) != len(EXPECTED_APPLICATIONS) or not actual_names <= allowed_names:
         raise RepairError("The duplicate DEV project no longer has the expected four Mail Sender applications.")
+    if {_canonical_app_name(name) for name in actual_names} != EXPECTED_APPLICATIONS:
+        raise RepairError("The duplicate DEV project no longer has one copy of each expected Mail Sender application.")
     for app in apps:
         if app.get("git_branch") != EXPECTED_BRANCH:
             raise RepairError("A duplicate application no longer tracks the expected DEV branch.")
         repository = str(app.get("git_repository", "")).rstrip("/").removesuffix(".git")
         if not repository.endswith(EXPECTED_REPOSITORY):
             raise RepairError("A duplicate application no longer uses the Mail Sender repository.")
-        name = str(app.get("name", ""))
+        name = _canonical_app_name(str(app.get("name", "")))
         if name in PUBLIC_DOMAINS:
             domain = str(app.get("fqdn") or "").rstrip("/")
             allowed = {PUBLIC_DOMAINS[name], ""} if allow_cleared_domains else {PUBLIC_DOMAINS[name]}
@@ -192,7 +208,11 @@ def quarantine_duplicate(api: CoolifyAPI, canonical_uuid: str, duplicate_uuid: s
 
     canonical_dev, _ = _verify_project_shape(api, canonical_uuid)
     duplicate_dev, duplicate_apps = _verify_project_shape(
-        api, duplicate_uuid, allow_cleared_domains=True, allow_renamed_database=True
+        api,
+        duplicate_uuid,
+        allow_cleared_domains=True,
+        allow_renamed_database=True,
+        allow_quarantined_apps=True,
     )
     if _app_signature(canonical_dev) != _app_signature(duplicate_dev):
         raise RepairError("The two DEV application sets are not exact duplicates.")
@@ -207,7 +227,12 @@ def quarantine_duplicate(api: CoolifyAPI, canonical_uuid: str, duplicate_uuid: s
         app_name = str(app.get("name", ""))
         if not app_uuid:
             raise RepairError("Coolify returned an application without a UUID.")
-        update: dict[str, Any] = {"is_auto_deploy_enabled": False, "instant_deploy": False}
+        app_name = _canonical_app_name(app_name)
+        update: dict[str, Any] = {
+            "name": QUARANTINE_APPLICATION_NAMES[app_name],
+            "is_auto_deploy_enabled": False,
+            "instant_deploy": False,
+        }
         if app.get("fqdn"):
             update["domains"] = ""
         api.request("PATCH", f"/applications/{app_uuid}", update)
