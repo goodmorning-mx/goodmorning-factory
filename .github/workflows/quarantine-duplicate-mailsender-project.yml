@@ -1,0 +1,63 @@
+name: Quarantine duplicate Mail Sender Coolify project
+
+on:
+  workflow_dispatch:
+    inputs:
+      canonical_project_uuid:
+        description: Coolify UUID for the earlier project record to keep.
+        required: true
+        type: string
+      duplicate_project_uuid:
+        description: Coolify UUID for the duplicate project to quarantine.
+        required: true
+        type: string
+      confirm_repair:
+        description: Confirm stopping duplicate DEV applications and renaming the duplicate project.
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mailsender-coolify-duplicate-repair
+  cancel-in-progress: false
+
+jobs:
+  quarantine:
+    if: github.ref == 'refs/heads/dev'
+    name: Quarantine verified duplicate Mail Sender project
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      COOLIFY_BASE_URL: ${{ vars.COOLIFY_BASE_URL }}
+      COOLIFY_API_TOKEN: ${{ secrets.COOLIFY_API_TOKEN }}
+      COOLIFY_ALLOW_REAL_DEPLOYMENT: ${{ vars.COOLIFY_ALLOW_REAL_DEPLOYMENT }}
+      CANONICAL_PROJECT_UUID: ${{ inputs.canonical_project_uuid }}
+      DUPLICATE_PROJECT_UUID: ${{ inputs.duplicate_project_uuid }}
+      CONFIRM_REPAIR: ${{ inputs.confirm_repair }}
+    steps:
+      - name: Check out Factory dev
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: dev
+
+      - name: Validate repair authorization
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${CONFIRM_REPAIR}" = "true"
+          test "${COOLIFY_ALLOW_REAL_DEPLOYMENT}" = "true"
+          test -n "${COOLIFY_BASE_URL}"
+          test -n "${COOLIFY_API_TOKEN}"
+          echo "::add-mask::${COOLIFY_API_TOKEN}"
+
+      - name: Quarantine only the confirmed duplicate
+        run: |
+          set -euo pipefail
+          python scripts/quarantine_duplicate_mailsender_project.py \
+            --canonical-project-uuid "${CANONICAL_PROJECT_UUID}" \
+            --duplicate-project-uuid "${DUPLICATE_PROJECT_UUID}"
+
