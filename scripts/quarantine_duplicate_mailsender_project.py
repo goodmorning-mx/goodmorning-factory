@@ -23,6 +23,7 @@ EXPECTED_PRODUCT = "mailsender"
 EXPECTED_REPOSITORY = "goodmorning-mx/mailsender"
 EXPECTED_BRANCH = "dev"
 EXPECTED_QUARANTINE_NAME = "mailsender-duplicate"
+EXPECTED_QUARANTINE_DATABASE_NAME = "mailsender-postgres-duplicate-dev"
 EXPECTED_APPLICATIONS = {
     "mailsender-api-dev",
     "mailsender-frontend-dev",
@@ -120,7 +121,11 @@ def _postgres_signature(environment: dict[str, Any]) -> list[tuple[str, str]]:
 
 
 def _verify_project_shape(
-    api: CoolifyAPI, project_uuid: str, *, allow_cleared_domains: bool = False
+    api: CoolifyAPI,
+    project_uuid: str,
+    *,
+    allow_cleared_domains: bool = False,
+    allow_renamed_database: bool = False,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     environments = _environment_map(api, project_uuid)
     dev = _environment_details(api, project_uuid, environments["dev"])
@@ -141,7 +146,10 @@ def _verify_project_shape(
             if domain not in allowed:
                 raise RepairError("A public domain changed since the duplicate was inspected.")
     postgres = _postgres_signature(dev)
-    if len(postgres) != 1 or postgres[0][0] != "mailsender-postgres-dev":
+    expected_database_names = {"mailsender-postgres-dev"}
+    if allow_renamed_database:
+        expected_database_names.add(EXPECTED_QUARANTINE_DATABASE_NAME)
+    if len(postgres) != 1 or postgres[0][0] not in expected_database_names:
         raise RepairError("The duplicate DEV project has an unexpected PostgreSQL resource set.")
     if any(_resource_list(dev, key) for key in ("redis", "mysqls", "mariadbs", "mongodbs", "services")):
         raise RepairError("The duplicate DEV project contains an unexpected resource type.")
@@ -183,10 +191,14 @@ def quarantine_duplicate(api: CoolifyAPI, canonical_uuid: str, duplicate_uuid: s
         raise RepairError("The canonical UUID must be the earlier Coolify project record.")
 
     canonical_dev, _ = _verify_project_shape(api, canonical_uuid)
-    duplicate_dev, duplicate_apps = _verify_project_shape(api, duplicate_uuid, allow_cleared_domains=True)
+    duplicate_dev, duplicate_apps = _verify_project_shape(
+        api, duplicate_uuid, allow_cleared_domains=True, allow_renamed_database=True
+    )
     if _app_signature(canonical_dev) != _app_signature(duplicate_dev):
         raise RepairError("The two DEV application sets are not exact duplicates.")
-    if _postgres_signature(canonical_dev) != _postgres_signature(duplicate_dev):
+    canonical_postgres = _postgres_signature(canonical_dev)
+    duplicate_postgres = _postgres_signature(duplicate_dev)
+    if len(canonical_postgres) != 1 or len(duplicate_postgres) != 1 or canonical_postgres[0][1] != duplicate_postgres[0][1]:
         raise RepairError("The two DEV PostgreSQL resources are not equivalent.")
 
     stopped: list[str] = []
@@ -214,8 +226,24 @@ def quarantine_duplicate(api: CoolifyAPI, canonical_uuid: str, duplicate_uuid: s
             raise RepairError("Coolify did not confirm an application stopped; the duplicate was not renamed.")
         stopped.append(app_name)
 
-    # Preserve the duplicate database and its volume. Only rename the project
-    # after Coolify accepted all four app stops and configuration updates.
+    # Rename the duplicate database resource without deleting its PostgreSQL
+    # database or volume. This lets Factory discover only the canonical DB.
+    duplicate_db = _resource_list(duplicate_dev, "postgresqls")[0]
+    duplicate_db_uuid = str(duplicate_db.get("uuid", ""))
+    if not duplicate_db_uuid:
+        raise RepairError("Coolify returned a PostgreSQL resource without a UUID.")
+    if duplicate_db.get("name") != EXPECTED_QUARANTINE_DATABASE_NAME:
+        api.request(
+            "PATCH",
+            f"/databases/{duplicate_db_uuid}",
+            {"name": EXPECTED_QUARANTINE_DATABASE_NAME, "instant_deploy": False},
+        )
+        renamed_dev = _environment_details(api, duplicate_uuid, _environment_map(api, duplicate_uuid)["dev"])
+        renamed_databases = _resource_list(renamed_dev, "postgresqls")
+        if len(renamed_databases) != 1 or renamed_databases[0].get("name") != EXPECTED_QUARANTINE_DATABASE_NAME:
+            raise RepairError("Coolify did not confirm the duplicate PostgreSQL resource rename.")
+
+    # Only rename the project after Coolify accepted all app stops and the DB rename.
     if duplicate_project.get("name") != EXPECTED_QUARANTINE_NAME:
         api.request("PATCH", f"/projects/{duplicate_uuid}", {"name": EXPECTED_QUARANTINE_NAME})
     final_projects = _list(api.request("GET", "/projects"), "projects")
@@ -230,6 +258,7 @@ def quarantine_duplicate(api: CoolifyAPI, canonical_uuid: str, duplicate_uuid: s
         "status": "quarantined",
         "canonical_project": EXPECTED_PRODUCT,
         "duplicate_project": EXPECTED_QUARANTINE_NAME,
+        "duplicate_database": EXPECTED_QUARANTINE_DATABASE_NAME,
         "stopped_applications": sorted(stopped),
         "duplicate_database_preserved": True,
     }

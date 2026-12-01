@@ -37,7 +37,11 @@ def project_data(project_uuid: str, app_prefix: str) -> dict[str, dict]:
     return {
         "dev": {
             "applications": applications,
-            "postgresqls": [{"name": "mailsender-postgres-dev", "image": "postgres:16-alpine"}],
+            "postgresqls": [{
+                "uuid": f"pg-{app_prefix}".ljust(24, "p"),
+                "name": "mailsender-postgres-dev",
+                "image": "postgres:16-alpine",
+            }],
             "redis": [], "mysqls": [], "mariadbs": [], "mongodbs": [], "services": [],
         },
         "production": {
@@ -80,6 +84,14 @@ class FakeCoolify:
                             app["fqdn"] = None
                         return {"message": "Application updated."}
             raise AssertionError(f"Unknown fake application: {app_uuid}")
+        if method == "PATCH" and path.startswith("/databases/"):
+            database_uuid = path.rsplit("/", 1)[-1]
+            for project in self.environments.values():
+                for database in project["dev"]["postgresqls"]:
+                    if database["uuid"] == database_uuid:
+                        database.update(body or {})
+                        return {"message": "Database updated."}
+            raise AssertionError(f"Unknown fake database: {database_uuid}")
         if method == "GET" and path.startswith("/applications/"):
             app_uuid = path.rsplit("/", 1)[-1]
             for project in self.environments.values():
@@ -110,11 +122,15 @@ class QuarantineDuplicateMailSenderProjectTests(unittest.TestCase):
 
         self.assertEqual(result["status"], "quarantined")
         self.assertTrue(result["duplicate_database_preserved"])
+        self.assertEqual(result["duplicate_database"], "mailsender-postgres-duplicate-dev")
         self.assertEqual(len(result["stopped_applications"]), 4)
         self.assertEqual(sum(method == "POST" and path.endswith("/stop") for method, path, _ in api.calls), 4)
         self.assertEqual(sum(method == "PATCH" and path.startswith("/applications/") for method, path, _ in api.calls), 4)
         self.assertEqual(next(project for project in api.projects if project["uuid"] == CANONICAL)["name"], EXPECTED_PRODUCT)
         self.assertEqual(next(project for project in api.projects if project["uuid"] == DUPLICATE)["name"], "mailsender-duplicate")
+        duplicate_database = api.environments[DUPLICATE]["dev"]["postgresqls"][0]
+        self.assertEqual(duplicate_database["name"], "mailsender-postgres-duplicate-dev")
+        self.assertEqual(duplicate_database["image"], "postgres:16-alpine")
 
     def test_refuses_to_quarantine_when_project_pair_is_ambiguous(self) -> None:
         api = FakeCoolify()
