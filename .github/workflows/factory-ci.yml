@@ -39,8 +39,11 @@ jobs:
         run: |
           set -euo pipefail
           test -f .github/workflows/create-product.yml
+          test -f .github/workflows/quarantine-duplicate-mailsender-project.yml
           test -f scripts/create_product.py
           test -f tests/test_create_product.py
+          test -f scripts/quarantine_duplicate_mailsender_project.py
+          test -f tests/test_quarantine_duplicate_mailsender_project.py
           test -f docs/product-provisioning.md
           test -f .github/workflows/provision-coolify-development.yml
           test -f scripts/provision_coolify_development.py
