@@ -7,6 +7,7 @@ import unittest
 from scripts.quarantine_duplicate_mailsender_project import (
     EXPECTED_APPLICATIONS,
     EXPECTED_PRODUCT,
+    QUARANTINE_APPLICATION_NAMES,
     RepairError,
     quarantine_duplicate,
 )
@@ -131,6 +132,20 @@ class QuarantineDuplicateMailSenderProjectTests(unittest.TestCase):
         duplicate_database = api.environments[DUPLICATE]["dev"]["postgresqls"][0]
         self.assertEqual(duplicate_database["name"], "mailsender-postgres-duplicate-dev")
         self.assertEqual(duplicate_database["image"], "postgres:16-alpine")
+        duplicate_apps = api.environments[DUPLICATE]["dev"]["applications"]
+        self.assertEqual(
+            {app["name"] for app in duplicate_apps},
+            set(QUARANTINE_APPLICATION_NAMES.values()),
+        )
+
+    def test_quarantine_is_safe_to_retry_after_project_apps_and_database_are_renamed(self) -> None:
+        api = FakeCoolify()
+        quarantine_duplicate(api, CANONICAL, DUPLICATE)
+
+        result = quarantine_duplicate(api, CANONICAL, DUPLICATE)
+
+        self.assertEqual(result["status"], "quarantined")
+        self.assertEqual(next(project for project in api.projects if project["uuid"] == DUPLICATE)["name"], "mailsender-duplicate")
 
     def test_refuses_to_quarantine_when_project_pair_is_ambiguous(self) -> None:
         api = FakeCoolify()
