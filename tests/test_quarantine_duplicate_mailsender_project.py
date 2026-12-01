@@ -34,6 +34,7 @@ def project_data(project_uuid: str, app_prefix: str) -> dict[str, dict]:
             "git_branch": "dev",
             "fqdn": fqdn,
             "base_directory": base_directory,
+            "dockerfile_location": "/Dockerfile",
         })
     return {
         "dev": {
@@ -126,7 +127,7 @@ class QuarantineDuplicateMailSenderProjectTests(unittest.TestCase):
         self.assertEqual(result["duplicate_database"], "mailsender-postgres-duplicate-dev")
         self.assertEqual(len(result["stopped_applications"]), 4)
         self.assertEqual(sum(method == "POST" and path.endswith("/stop") for method, path, _ in api.calls), 4)
-        self.assertEqual(sum(method == "PATCH" and path.startswith("/applications/") for method, path, _ in api.calls), 4)
+        self.assertEqual(sum(method == "PATCH" and path.startswith("/applications/") for method, path, _ in api.calls), 6)
         self.assertEqual(next(project for project in api.projects if project["uuid"] == CANONICAL)["name"], EXPECTED_PRODUCT)
         self.assertEqual(next(project for project in api.projects if project["uuid"] == DUPLICATE)["name"], "mailsender-duplicate")
         duplicate_database = api.environments[DUPLICATE]["dev"]["postgresqls"][0]
@@ -136,6 +137,11 @@ class QuarantineDuplicateMailSenderProjectTests(unittest.TestCase):
         self.assertEqual(
             {app["name"] for app in duplicate_apps},
             set(QUARANTINE_APPLICATION_NAMES.values()),
+        )
+        canonical_apps = api.environments[CANONICAL]["dev"]["applications"]
+        self.assertEqual(
+            {app["name"] for app in canonical_apps if app["base_directory"].startswith("/services/")},
+            {"mailsender-api-dev", "mailsender-frontend-gateway-dev"},
         )
 
     def test_quarantine_is_safe_to_retry_after_project_apps_and_database_are_renamed(self) -> None:
@@ -161,6 +167,15 @@ class QuarantineDuplicateMailSenderProjectTests(unittest.TestCase):
         api.environments[DUPLICATE]["dev"]["applications"][0]["git_repository"] = "other/product"
 
         with self.assertRaisesRegex(RepairError, "Mail Sender repository"):
+            quarantine_duplicate(api, CANONICAL, DUPLICATE)
+
+        self.assertFalse(any(method in {"PATCH", "POST"} for method, _, _ in api.calls))
+
+    def test_refuses_unexpected_canonical_build_path_before_any_mutation(self) -> None:
+        api = FakeCoolify()
+        api.environments[CANONICAL]["dev"]["applications"][0]["base_directory"] = "/unexpected"
+
+        with self.assertRaisesRegex(RepairError, "base directory changed"):
             quarantine_duplicate(api, CANONICAL, DUPLICATE)
 
         self.assertFalse(any(method in {"PATCH", "POST"} for method, _, _ in api.calls))
