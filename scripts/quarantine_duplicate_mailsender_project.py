@@ -39,6 +39,16 @@ PUBLIC_DOMAINS = {
     "mailsender-api-dev": "https://api.dev.mailsender.goodmorning.mx",
     "mailsender-frontend-gateway-dev": "https://dev.mailsender.goodmorning.mx",
 }
+EXPECTED_BASE_DIRECTORIES = {
+    "mailsender-api-dev": "/services/mailsender/backend",
+    "mailsender-frontend-dev": "/frontend",
+    "mailsender-seo-dev": "/seo",
+    "mailsender-frontend-gateway-dev": "/services/mailsender/frontend",
+}
+LEGACY_BASE_DIRECTORIES = {
+    "mailsender-api-dev": "/backend",
+    "mailsender-frontend-gateway-dev": "/gateway",
+}
 UUID_RE = re.compile(r"^[a-z0-9]{20,32}$")
 
 
@@ -115,11 +125,15 @@ def _app_signature(environment: dict[str, Any]) -> list[tuple[str, str, str, str
     applications = _resource_list(environment, "applications")
     signature = []
     for app in applications:
+        name = _canonical_app_name(str(app.get("name", "")))
+        base_directory = str(app.get("base_directory", ""))
+        if base_directory in {EXPECTED_BASE_DIRECTORIES[name], LEGACY_BASE_DIRECTORIES.get(name)}:
+            base_directory = EXPECTED_BASE_DIRECTORIES[name]
         signature.append((
-            _canonical_app_name(str(app.get("name", ""))),
+            name,
             str(app.get("git_repository", "")),
             str(app.get("git_branch", "")),
-            str(app.get("base_directory", "")),
+            base_directory,
         ))
     return sorted(signature)
 
@@ -161,6 +175,14 @@ def _verify_project_shape(
             allowed = {PUBLIC_DOMAINS[name], ""} if allow_cleared_domains else {PUBLIC_DOMAINS[name]}
             if domain not in allowed:
                 raise RepairError("A public domain changed since the duplicate was inspected.")
+        base_directory = str(app.get("base_directory", ""))
+        allowed_base_directories = {EXPECTED_BASE_DIRECTORIES[name]}
+        if name in LEGACY_BASE_DIRECTORIES:
+            allowed_base_directories.add(LEGACY_BASE_DIRECTORIES[name])
+        if base_directory not in allowed_base_directories:
+            raise RepairError("A Mail Sender application base directory changed since it was inspected.")
+        if app.get("dockerfile_location") != "/Dockerfile":
+            raise RepairError("A Mail Sender application Dockerfile path changed since it was inspected.")
     postgres = _postgres_signature(dev)
     expected_database_names = {"mailsender-postgres-dev"}
     if allow_renamed_database:
@@ -251,6 +273,36 @@ def quarantine_duplicate(api: CoolifyAPI, canonical_uuid: str, duplicate_uuid: s
             raise RepairError("Coolify did not confirm an application stopped; the duplicate was not renamed.")
         stopped.append(app_name)
 
+    canonical_dev = _environment_details(api, canonical_uuid, _environment_map(api, canonical_uuid)["dev"])
+    canonical_apps = _resource_list(canonical_dev, "applications")
+    aligned_paths: list[str] = []
+    for app in canonical_apps:
+        app_name = str(app.get("name", ""))
+        desired_base_directory = EXPECTED_BASE_DIRECTORIES.get(app_name)
+        if desired_base_directory is None:
+            raise RepairError("The canonical DEV project contains an unexpected application.")
+        current_base_directory = str(app.get("base_directory", ""))
+        if current_base_directory not in {desired_base_directory, LEGACY_BASE_DIRECTORIES.get(app_name)}:
+            raise RepairError("The canonical application base directory changed outside the reviewed migration.")
+        if app.get("dockerfile_location") != "/Dockerfile":
+            raise RepairError("The canonical application Dockerfile location changed outside the reviewed migration.")
+        if current_base_directory != desired_base_directory:
+            app_uuid = str(app.get("uuid", ""))
+            api.request(
+                "PATCH",
+                f"/applications/{app_uuid}",
+                {
+                    "base_directory": desired_base_directory,
+                    "dockerfile_location": "/Dockerfile",
+                    "instant_deploy": False,
+                },
+            )
+        refreshed = api.request("GET", f"/applications/{app.get('uuid', '')}")
+        if not isinstance(refreshed, dict) or refreshed.get("base_directory") != desired_base_directory:
+            raise RepairError("Coolify did not confirm the canonical application path update.")
+        if current_base_directory != desired_base_directory:
+            aligned_paths.append(app_name)
+
     # Rename the duplicate database resource without deleting its PostgreSQL
     # database or volume. This lets Factory discover only the canonical DB.
     duplicate_db = _resource_list(duplicate_dev, "postgresqls")[0]
@@ -286,6 +338,7 @@ def quarantine_duplicate(api: CoolifyAPI, canonical_uuid: str, duplicate_uuid: s
         "duplicate_database": EXPECTED_QUARANTINE_DATABASE_NAME,
         "stopped_applications": sorted(stopped),
         "duplicate_database_preserved": True,
+        "aligned_canonical_application_paths": sorted(aligned_paths),
     }
 
 
