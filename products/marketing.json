@@ -40,6 +40,21 @@
         {
           "key": "AUTH_JWT_SECRET",
           "source": "generated_secret"
+        },
+        {
+          "key": "META_IG_UNIFIED_LOGIN_CONFIG_ID",
+          "source": "literal",
+          "value": "1806659400614853"
+        },
+        {
+          "key": "META_IG_UNIFIED_MINIMAL_SCOPES_CONFIRMED",
+          "source": "literal",
+          "value": "true"
+        },
+        {
+          "key": "META_IG_REDIRECT_URI",
+          "source": "literal",
+          "value": "https://dev.marketing.goodmorning.mx/workspace/channels/oauth/"
         }
       ]
     },
