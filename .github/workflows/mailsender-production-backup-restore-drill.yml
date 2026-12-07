@@ -23,7 +23,7 @@ jobs:
     environment: production
     services:
       postgres:
-        image: postgres:16-alpine
+        image: postgres:17-alpine
         env:
           POSTGRES_DB: mailsender_restore
           POSTGRES_USER: restore_drill
@@ -114,7 +114,7 @@ jobs:
             echo "## Mail Sender PROD backup restore passed"
             echo
             echo "- Source backup: `${BACKUP_NAME}` (${BACKUP_SIZE} bytes)"
-            echo "- Destination: ephemeral PostgreSQL 16 service on the GitHub runner"
+            echo "- Destination: ephemeral PostgreSQL 17 service on the GitHub runner"
             echo "- Alembic revision and five Mail Sender tables verified"
             echo "- No Coolify resource or production database was modified"
           } >> "${GITHUB_STEP_SUMMARY}"
