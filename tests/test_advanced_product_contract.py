@@ -91,6 +91,17 @@ def production_manifest():
 
 
 class AdvancedProductContractTests(unittest.TestCase):
+    def test_mail_sender_contract_requires_a_backend_secret_and_authorized_from_address(self):
+        root = Path(__file__).parents[1]
+        for path in (root / "products" / "cv.json", root / "production" / "cv.json"):
+            value = contract.validate_manifest(json.loads(path.read_text()))
+            self.assertEqual(value["mail_sender"]["from"], "cv@notify.goodmorning.mx")
+            self.assertEqual(value["mail_sender"]["daily_quota"], 500)
+        raw = json.loads((root / "products" / "cv.json").read_text())
+        raw["mail_sender"]["from"] = "attacker@example.net"
+        with self.assertRaises(contract.ContractError):
+            contract.validate_manifest(raw)
+
     def test_balletpourtous_is_the_simple_resources_v3_reference_product(self):
         source = json.loads((Path(__file__).parents[1] / "products" / "balletpourtous.json").read_text())
         result = contract.validate_manifest(source)

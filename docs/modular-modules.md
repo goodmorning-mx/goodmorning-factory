@@ -62,7 +62,7 @@ step, so Docker builds do not need SSH credentials or a Git client. The prompt w
 product tests and regenerates package lockfiles itself; generated code cannot
 edit dependency lockfiles.
 
-The current registry marks `gm-payments` v`0.1.1`, `gm-mcp` v`0.3.2`, and
+The current registry marks `gm-mail` v`0.1.0`, `gm-payments` v`0.1.1`, `gm-mcp` v`0.3.2`, and
 `gm-billing` v`0.1.2` installable. Other module releases remain blocked until
 their metadata, formal release, and check evidence meet the same contract.
 Existing version-tag references remain readable but are not accepted as a new
