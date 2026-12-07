@@ -23,64 +23,21 @@ jobs:
       matrix:
         mail_environment: [dev, production]
     env:
-      COOLIFY_SSH_HOST: ${{ vars.COOLIFY_SSH_HOST }}
-      COOLIFY_SSH_USER: ${{ vars.COOLIFY_SSH_USER }}
-      COOLIFY_SSH_KEY: ${{ secrets.GOODMORNING_FACTORY_COOLIFY_SSH_KEY }}
-      COOLIFY_KNOWN_HOSTS: ${{ secrets.GOODMORNING_FACTORY_COOLIFY_KNOWN_HOSTS }}
+      COOLIFY_BASE_URL: ${{ vars.COOLIFY_BASE_URL }}
+      COOLIFY_API_TOKEN: ${{ secrets.COOLIFY_API_TOKEN }}
       MAIL_ENVIRONMENT: ${{ matrix.mail_environment }}
       ALERT_AFTER_SECONDS: '600'
     steps:
-      - name: Prepare pinned Coolify SSH access
-        shell: bash
-        run: |
-          set -euo pipefail
-          test -n "${COOLIFY_SSH_HOST}"
-          test -n "${COOLIFY_SSH_USER}"
-          test -n "${COOLIFY_SSH_KEY}"
-          test -n "${COOLIFY_KNOWN_HOSTS}"
-          install -m 700 -d "${RUNNER_TEMP}/coolify-ssh"
-          printf '%s\n' "${COOLIFY_SSH_KEY}" > "${RUNNER_TEMP}/coolify-ssh/id_key"
-          printf '%s\n' "${COOLIFY_KNOWN_HOSTS}" > "${RUNNER_TEMP}/coolify-ssh/known_hosts"
-          chmod 600 "${RUNNER_TEMP}/coolify-ssh/id_key" "${RUNNER_TEMP}/coolify-ssh/known_hosts"
-          echo "::add-mask::${COOLIFY_SSH_KEY}"
-          unset COOLIFY_SSH_KEY COOLIFY_KNOWN_HOSTS
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Query oldest pending message age
         id: queue
         shell: bash
         run: |
           set -euo pipefail
-          remote_script="${RUNNER_TEMP}/check-messages.sh"
-          cat > "${remote_script}" <<'REMOTE'
-          set -euo pipefail
-          environment="$1"
-          case "${environment}" in
-            dev) suffix=dev ;;
-            production) suffix=prod ;;
-            *) exit 2 ;;
-          esac
-          database_resource="mailsender-postgres-${suffix}"
-          mapfile -t databases < <(docker inspect $(docker ps -q) | jq -r \
-            --arg env "${environment}" --arg resource "${database_resource}" \
-            '.[] | select(.Config.Labels["coolify.projectName"] == "mailsender" and .Config.Labels["coolify.environmentName"] == $env and .Config.Labels["coolify.resourceName"] == $resource) | .Id')
-          if [ "${#databases[@]}" -eq 0 ]; then
-            echo 0
-            exit 0
-          fi
-          if [ "${#databases[@]}" -ne 1 ]; then
-            echo "Expected one Mail Sender ${environment} PostgreSQL container; found ${#databases[@]}." >&2
-            exit 1
-          fi
-          docker exec -i "${databases[0]}" sh -lc 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At' <<'SQL'
-          SELECT COALESCE(EXTRACT(EPOCH FROM (NOW() - MIN(queued_at)))::bigint, 0)
-          FROM messages
-          WHERE status IN ('queued', 'sending', 'uncertain');
-          SQL
-          REMOTE
-          age="$(ssh -i "${RUNNER_TEMP}/coolify-ssh/id_key" \
-            -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
-            -o UserKnownHostsFile="${RUNNER_TEMP}/coolify-ssh/known_hosts" \
-            "${COOLIFY_SSH_USER}@${COOLIFY_SSH_HOST}" bash -s -- "${MAIL_ENVIRONMENT}" < "${remote_script}")"
+          age="$(python scripts/mailsender_queue_alert.py --environment "${MAIL_ENVIRONMENT}")"
           if [[ ! "${age}" =~ ^[0-9]+$ ]]; then
             echo "Coolify queue-age query returned an invalid result." >&2
             exit 1
