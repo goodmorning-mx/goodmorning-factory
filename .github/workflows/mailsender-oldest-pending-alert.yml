@@ -1,0 +1,130 @@
+name: Alert on oldest pending Mail Sender message
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: mailsender-oldest-pending-alert
+  cancel-in-progress: false
+
+jobs:
+  check-queue:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: production
+    strategy:
+      fail-fast: false
+      matrix:
+        mail_environment: [dev, production]
+    env:
+      COOLIFY_SSH_HOST: ${{ vars.COOLIFY_SSH_HOST }}
+      COOLIFY_SSH_USER: ${{ vars.COOLIFY_SSH_USER }}
+      COOLIFY_SSH_KEY: ${{ secrets.GOODMORNING_FACTORY_COOLIFY_SSH_KEY }}
+      COOLIFY_KNOWN_HOSTS: ${{ secrets.GOODMORNING_FACTORY_COOLIFY_KNOWN_HOSTS }}
+      MAIL_ENVIRONMENT: ${{ matrix.mail_environment }}
+      ALERT_AFTER_SECONDS: '600'
+    steps:
+      - name: Prepare pinned Coolify SSH access
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${COOLIFY_SSH_HOST}"
+          test -n "${COOLIFY_SSH_USER}"
+          test -n "${COOLIFY_SSH_KEY}"
+          test -n "${COOLIFY_KNOWN_HOSTS}"
+          install -m 700 -d "${RUNNER_TEMP}/coolify-ssh"
+          printf '%s\n' "${COOLIFY_SSH_KEY}" > "${RUNNER_TEMP}/coolify-ssh/id_key"
+          printf '%s\n' "${COOLIFY_KNOWN_HOSTS}" > "${RUNNER_TEMP}/coolify-ssh/known_hosts"
+          chmod 600 "${RUNNER_TEMP}/coolify-ssh/id_key" "${RUNNER_TEMP}/coolify-ssh/known_hosts"
+          echo "::add-mask::${COOLIFY_SSH_KEY}"
+          unset COOLIFY_SSH_KEY COOLIFY_KNOWN_HOSTS
+
+      - name: Query oldest pending message age
+        id: queue
+        shell: bash
+        run: |
+          set -euo pipefail
+          remote_script="${RUNNER_TEMP}/check-messages.sh"
+          cat > "${remote_script}" <<'REMOTE'
+          set -euo pipefail
+          environment="$1"
+          case "${environment}" in
+            dev) suffix=dev ;;
+            production) suffix=prod ;;
+            *) exit 2 ;;
+          esac
+          database_resource="mailsender-postgres-${suffix}"
+          mapfile -t databases < <(docker inspect $(docker ps -q) | jq -r \
+            --arg env "${environment}" --arg resource "${database_resource}" \
+            '.[] | select(.Config.Labels["coolify.projectName"] == "mailsender" and .Config.Labels["coolify.environmentName"] == $env and .Config.Labels["coolify.resourceName"] == $resource) | .Id')
+          if [ "${#databases[@]}" -eq 0 ]; then
+            echo 0
+            exit 0
+          fi
+          if [ "${#databases[@]}" -ne 1 ]; then
+            echo "Expected one Mail Sender ${environment} PostgreSQL container; found ${#databases[@]}." >&2
+            exit 1
+          fi
+          docker exec -i "${databases[0]}" sh -lc 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At' <<'SQL'
+          SELECT COALESCE(EXTRACT(EPOCH FROM (NOW() - MIN(queued_at)))::bigint, 0)
+          FROM messages
+          WHERE status IN ('queued', 'sending', 'uncertain');
+          SQL
+          REMOTE
+          age="$(ssh -i "${RUNNER_TEMP}/coolify-ssh/id_key" \
+            -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="${RUNNER_TEMP}/coolify-ssh/known_hosts" \
+            "${COOLIFY_SSH_USER}@${COOLIFY_SSH_HOST}" bash -s -- "${MAIL_ENVIRONMENT}" < "${remote_script}")"
+          if [[ ! "${age}" =~ ^[0-9]+$ ]]; then
+            echo "Coolify queue-age query returned an invalid result." >&2
+            exit 1
+          fi
+          echo "age_seconds=${age}" >> "${GITHUB_OUTPUT}"
+          echo "${MAIL_ENVIRONMENT} oldest pending message age: ${age}s"
+
+      - name: Open or close independent GitHub alert
+        uses: actions/github-script@v7
+        env:
+          MAIL_ENVIRONMENT: ${{ matrix.mail_environment }}
+          QUEUE_AGE_SECONDS: ${{ steps.queue.outputs.age_seconds }}
+          ALERT_AFTER_SECONDS: ${{ env.ALERT_AFTER_SECONDS }}
+        with:
+          script: |
+            const environment = process.env.MAIL_ENVIRONMENT;
+            const age = Number(process.env.QUEUE_AGE_SECONDS);
+            const threshold = Number(process.env.ALERT_AFTER_SECONDS);
+            const title = `[alert] Mail Sender ${environment} oldest pending message`;
+            const issues = await github.paginate(github.rest.issues.listForRepo, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              per_page: 100,
+            });
+            const issue = issues.find(item => !item.pull_request && item.title === title);
+            if (age >= threshold) {
+              const body = [
+                `Mail Sender ${environment} has a pending message older than ${threshold} seconds.`,
+                '',
+                `Current oldest pending age: ${age} seconds.`,
+                `Last checked: ${new Date().toISOString()}.`,
+                '',
+                'This alert is delivered through GitHub Issues, independently of Mail Sender.',
+              ].join('\n');
+              if (issue) {
+                await github.rest.issues.update({ owner: context.repo.owner, repo: context.repo.repo, issue_number: issue.number, body });
+              } else {
+                await github.rest.issues.create({ owner: context.repo.owner, repo: context.repo.repo, title, body });
+              }
+              core.info(`Opened or updated the independent ${environment} queue alert.`);
+            } else if (issue) {
+              await github.rest.issues.update({ owner: context.repo.owner, repo: context.repo.repo, issue_number: issue.number, state: 'closed' });
+              core.info(`Closed the resolved ${environment} queue alert.`);
+            } else {
+              core.info(`No ${environment} queue alert is needed.`);
+            }
