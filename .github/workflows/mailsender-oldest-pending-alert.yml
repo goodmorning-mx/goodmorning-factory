@@ -37,7 +37,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          age="$(python scripts/mailsender_queue_alert.py --environment "${MAIL_ENVIRONMENT}")"
+          age="$(python -m scripts.mailsender_queue_alert --environment "${MAIL_ENVIRONMENT}")"
           if [[ ! "${age}" =~ ^[0-9]+$ ]]; then
             echo "Coolify queue-age query returned an invalid result." >&2
             exit 1
