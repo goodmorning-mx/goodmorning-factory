@@ -764,6 +764,68 @@ def _environment_values(
     return values
 
 
+def _provision_mail_sender_tenant(
+    client: Coolify,
+    manifest: dict[str, Any],
+    desired_environment: list[dict[str, Any]],
+    existing_applications: list[dict[str, Any]],
+) -> None:
+    """Idempotently provision the product tenant using its stable Coolify secret."""
+    tenant = manifest.get("mail_sender")
+    if not tenant:
+        return
+    product = manifest["product"]
+    environment = _suffix(manifest)
+    operator_app_name = f"mailsender-api-{environment}"
+    operator_app = _unique(existing_applications, operator_app_name, "Mail Sender API application")
+    if operator_app is None:
+        raise ReconcileError(f"Mail Sender API application {operator_app_name!r} is not provisioned.")
+    operator_uuid = _uuid(operator_app, "Mail Sender API application")
+    operator_env = _items(client.get(f"/applications/{urllib.parse.quote(operator_uuid, safe='')}/envs"))
+    operator_variable = next((item for item in operator_env if _field(item, "key") == "MAILSENDER_OPERATOR_TOKEN"), None)
+    operator_token = _field(operator_variable, "real_value")
+    if isinstance(operator_token, str):
+        operator_token = _strip_coolify_literal_quotes(operator_token)
+    if not isinstance(operator_token, str) or not operator_token or operator_token == "[REDACTED]":
+        raise ReconcileError("Mail Sender operator credential is unavailable from Coolify; tenant provisioning is refused.")
+
+    values = {item["key"]: item["value"] for item in desired_environment}
+    product_token = values.get("GM_MAIL_PRODUCT_TOKEN")
+    if not isinstance(product_token, str) or len(product_token) < 24:
+        raise ReconcileError("Generated Mail Sender product credential is unavailable; tenant provisioning is refused.")
+    api_host = "api.mailsender.goodmorning.mx" if environment == "prod" else "api.dev.mailsender.goodmorning.mx"
+    endpoint = f"https://{api_host}/v1/operator/products"
+    payload = {
+        "product_id": product,
+        "credential": product_token,
+        "senders": tenant["senders"],
+        "daily_quota": tenant["daily_quota"],
+    }
+    request = urllib.request.Request(
+        endpoint,
+        data=json.dumps(payload, separators=(",", ":")).encode("utf-8"),
+        method="POST",
+        headers={
+            "Accept": "application/json",
+            "Authorization": f"Bearer {operator_token}",
+            "Content-Type": "application/json",
+            "User-Agent": "goodmorning-factory-mail-sender-tenant",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            if response.status not in {200, 201}:
+                raise ReconcileError(f"Mail Sender tenant provisioning returned HTTP {response.status}.")
+            # Parse the response to reject malformed success replies; never print it.
+            result = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        raise ReconcileError(f"Mail Sender tenant provisioning failed with HTTP {exc.code}.") from None
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
+        raise ReconcileError("Mail Sender tenant provisioning could not be verified over HTTPS.") from None
+    if not isinstance(result, dict) or result.get("product_id") != product or result.get("credential_configured") is not True:
+        raise ReconcileError("Mail Sender tenant provisioning response did not confirm the requested product.")
+
+
 def _ensure_applications(
     client: Coolify,
     manifest: dict[str, Any],
@@ -937,6 +999,9 @@ def _ensure_applications(
                 "keys": [item["key"] for item in desired],
             }
         )
+        if app["role"] == "api" and manifest.get("mail_sender"):
+            _provision_mail_sender_tenant(client, manifest, desired, existing)
+            actions.append({"resource": name, "kind": "mail_sender_tenant", "action": "provisioned"})
         if deploy:
             deployment = client.post("/deploy", {"uuid": identifier, "force": False})
             deployment_uuid = _field(deployment, "deployment_uuid")

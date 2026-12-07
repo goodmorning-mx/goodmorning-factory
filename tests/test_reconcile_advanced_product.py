@@ -1,5 +1,7 @@
 import os
 import base64
+import json
+import urllib.request
 import unittest
 from unittest.mock import patch
 
@@ -53,6 +55,51 @@ class ExistingAppPlanClient(FakeClient):
 
 
 class ReconcileAdvancedProductTests(unittest.TestCase):
+    def test_mail_sender_tenant_provisioning_uses_coolify_secrets_without_logging_them(self):
+        class TenantClient:
+            def get(self, path):
+                if path == "/applications/mailsender-api-uuid/envs":
+                    return [{"key": "MAILSENDER_OPERATOR_TOKEN", "real_value": "operator-secret"}]
+                raise AssertionError(path)
+
+        class Response:
+            status = 201
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+            def read(self):
+                return b'{"product_id":"cv","credential_configured":true}'
+
+        observed = {}
+
+        def fake_urlopen(request, timeout):
+            observed["url"] = request.full_url
+            observed["authorization"] = request.get_header("Authorization")
+            observed["payload"] = json.loads(request.data)
+            observed["timeout"] = timeout
+            return Response()
+
+        manifest_value = contract.validate_manifest(json.loads((
+            __import__("pathlib").Path(__file__).parents[1] / "products" / "cv.json"
+        ).read_text()))
+        with patch.object(advanced.urllib.request, "urlopen", fake_urlopen):
+            advanced._provision_mail_sender_tenant(
+                TenantClient(),
+                manifest_value,
+                [{"key": "GM_MAIL_PRODUCT_TOKEN", "value": "product-secret-stable-24-characters"}],
+                [{"name": "mailsender-api-dev", "uuid": "mailsender-api-uuid"}],
+            )
+
+        self.assertEqual(observed["url"], "https://api.dev.mailsender.goodmorning.mx/v1/operator/products")
+        self.assertEqual(observed["authorization"], "Bearer operator-secret")
+        self.assertEqual(observed["payload"]["product_id"], "cv")
+        self.assertEqual(observed["payload"]["credential"], "product-secret-stable-24-characters")
+        self.assertEqual(observed["payload"]["senders"], ["cv@notify.goodmorning.mx"])
+
     def test_production_application_payload_cannot_auto_deploy(self):
         value = contract.validate_manifest(production_manifest())
         for app in value["applications"]:

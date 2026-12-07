@@ -101,6 +101,20 @@
         {
           "key": "ADMIN_BOOTSTRAP_PASSWORD",
           "source": "generated_secret"
+        },
+        {
+          "key": "GM_MAIL_URL",
+          "source": "literal",
+          "value": "https://dev.mailsender.goodmorning.mx/api/v1/messages"
+        },
+        {
+          "key": "GM_MAIL_PRODUCT_TOKEN",
+          "source": "generated_secret"
+        },
+        {
+          "key": "GM_MAIL_FROM",
+          "source": "literal",
+          "value": "esim@notify.goodmorning.mx"
         }
       ]
     },
@@ -182,6 +196,11 @@
       }
     }
   ],
+  "mail_sender": {
+    "senders": ["esim@notify.goodmorning.mx"],
+    "from": "esim@notify.goodmorning.mx",
+    "daily_quota": 100
+  },
   "routing": {
     "mode": "hybrid",
     "host": "https://dev.esim.goodmorning.mx",

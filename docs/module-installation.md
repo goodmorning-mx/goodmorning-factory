@@ -6,7 +6,7 @@ registers, and mounts them; it does not copy their implementation.
 Factory maintains reviewed release metadata in `modules/registry.json`. Every
 new or updated GoodMorning module dependency must match an approved formal
 release and a full source commit SHA. A mutable branch or semantic tag is not
-an installation pin. Currently `gm-payments` v`0.1.1`, `gm-mcp` v`0.3.2`,
+an installation pin. Currently `gm-mail` v`0.1.0`, `gm-payments` v`0.1.1`, `gm-mcp` v`0.3.2`,
 `gm-billing` v`0.1.2`, `gm-agent` v`0.1.6`, `gm-auth` v`0.1.5`, and
 `gm-pwa` v`0.1.5` are installable; other module releases remain blocked until
 reviewed.

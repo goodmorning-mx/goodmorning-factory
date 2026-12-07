@@ -26,6 +26,9 @@
     },
     {
       "name": "gm-payments", "version": "0.1.1", "kind": "backend", "backend_package": "gm-payments", "python_requires": ["stripe>=12,<13"], "node_requires": [], "deployment_modes": ["embedded", "service"], "default_deployment_mode": "embedded", "resource_requirements": [{"name": "postgres", "kind": "postgresql", "resource_name": "postgres", "shared": true}], "bindings": [{"key": "DATABASE_URL", "source": "database_url", "requirement": "postgres", "target": "backend"}], "dependencies": [], "env": [{"key": "PAYMENT_PROVIDER", "required": true, "default": "stripe"}, {"key": "PAYMENT_MODE", "required": true, "default": "demo"}], "required_secrets": {"STRIPE_SECRET_KEY": {"source": "GOODMORNING_MANAGED", "binding": "goodmorning/stripe-secret-key", "target": "backend"}, "STRIPE_WEBHOOK_SECRET": {"source": "GOODMORNING_MANAGED", "binding": "goodmorning/stripe-webhook-secret", "target": "backend"}}, "migrations": {"mode": "sql", "path": "migrations", "minimum_schema": 1}, "compatibility": {"python": ">=3.12", "factory_api": "^1.0", "products": ["cv"]}
+    },
+    {
+      "name": "gm-mail", "version": "0.1.0", "source_commit": "af0bbd5dbce37fc1b99941abaf48f0d379535c02", "kind": "backend", "backend_package": "gm-mail", "python_requires": [], "deployment_modes": ["embedded"], "default_deployment_mode": "embedded", "resource_requirements": [], "bindings": [{"key": "GM_MAIL_PRODUCT_TOKEN", "source": "generated_secret", "target": "backend"}], "dependencies": [], "env": [{"key": "GM_MAIL_URL", "required": true}, {"key": "GM_MAIL_FROM", "required": true}], "required_secrets": {}, "migrations": {"mode": "none"}, "compatibility": {"python": ">=3.12", "factory_api": "^1.0", "products": ["*"]}
     }
   ],
   "applications": [
@@ -55,6 +58,9 @@
         {"key": "CORS_ORIGINS", "source": "literal", "value": "https://dev.cv.goodmorning.mx"},
         {"key": "PAYMENT_SUCCESS_URL", "source": "literal", "value": "https://dev.cv.goodmorning.mx/app/?payment=success"},
         {"key": "PAYMENT_CANCEL_URL", "source": "literal", "value": "https://dev.cv.goodmorning.mx/app/?payment=cancel"},
+        {"key": "GM_MAIL_URL", "source": "literal", "value": "https://dev.mailsender.goodmorning.mx/api/v1/messages"},
+        {"key": "GM_MAIL_FROM", "source": "literal", "value": "cv@notify.goodmorning.mx"},
+        {"key": "CV_PUBLIC_URL", "source": "literal", "value": "https://dev.cv.goodmorning.mx"},
         {"key": "OPENAI_API_KEY", "source": "managed_secret", "binding": "goodmorning/openai-default"},
         {"key": "PAYMENT_PROVIDER", "source": "literal", "value": "stripe"},
         {"key": "PAYMENT_MODE", "source": "literal", "value": "demo"},
@@ -130,9 +136,15 @@
       ]
     }
   },
+  "mail_sender": {
+    "senders": ["cv@notify.goodmorning.mx"],
+    "from": "cv@notify.goodmorning.mx",
+    "daily_quota": 500
+  },
   "databases": [
     {"name": "postgres", "engine": "postgresql", "version": "16", "image": "postgres:16-alpine", "public": false, "backup": true}
   ],
   "redis": [],
-  "backup": {"enabled": true, "storage_uuid": "c1rrntk8wv4cf3tl3wqviwp3", "frequency": "0 3 * * *", "local_retention_count": 1, "local_retention_days": 1, "s3_retention_count": 7, "s3_retention_days": 7, "timeout_seconds": 1800}
+  "backup": {"enabled": true, "storage_uuid": "c1rrntk8wv4cf3tl3wqviwp3", "frequency": "0 3 * * *", "local_retention_count": 1, "local_retention_days": 1, "s3_retention_count": 7, "s3_retention_days": 7, "timeout_seconds": 1800},
+  "expected_schema_revision": "202612070001"
 }

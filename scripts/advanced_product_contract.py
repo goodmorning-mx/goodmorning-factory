@@ -179,7 +179,7 @@ def validate_manifest(raw: Any) -> dict[str, Any]:
         "legacy", "migration", "connections", "applications", "databases", "redis", "backup",
         "modules", "module_dependency_order", "resource_ownership",
         "module_update_policy", "domain_bindings", "frontend_profile", "routing",
-        "confirm_production", "promotion_policy", "expected_schema_revision",
+        "confirm_production", "promotion_policy", "expected_schema_revision", "mail_sender",
     }
     _require(set(raw) <= allowed, "Advanced product manifest contains unknown top-level fields.")
     topology = raw.get("topology")
@@ -633,6 +633,33 @@ def validate_manifest(raw: Any) -> dict[str, Any]:
     ):
         _require(isinstance(backup.get(field), int) and backup[field] > 0, f"Invalid backup field {field!r}.")
 
+    mail_sender = raw.get("mail_sender")
+    if mail_sender is not None:
+        _require(isinstance(mail_sender, dict), "mail_sender must be an object.")
+        _require(set(mail_sender) == {"senders", "from", "daily_quota"}, "mail_sender fields do not match the reviewed tenant contract.")
+        senders = mail_sender.get("senders")
+        email_re = re.compile(r"^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$")
+        _require(
+            isinstance(senders, list) and 1 <= len(senders) <= 20
+            and all(isinstance(sender, str) and email_re.fullmatch(sender) for sender in senders)
+            and len({sender.lower() for sender in senders}) == len(senders),
+            "mail_sender requires unique valid sender addresses.",
+        )
+        sender_from = mail_sender.get("from")
+        _require(isinstance(sender_from, str) and sender_from.lower() in {sender.lower() for sender in senders}, "mail_sender from address must be authorized by its sender allowlist.")
+        quota = mail_sender.get("daily_quota")
+        _require(isinstance(quota, int) and 1 <= quota <= 100_000, "mail_sender daily_quota is invalid.")
+        api_application = next((item for item in applications if item["role"] == "api"), None)
+        _require(api_application is not None, "mail_sender requires a backend API application.")
+        env_by_key = {item["key"]: item for item in api_application["environment"]}
+        expected_url = (
+            "https://mailsender.goodmorning.mx/api/v1/messages"
+            if production else "https://dev.mailsender.goodmorning.mx/api/v1/messages"
+        )
+        _require(env_by_key.get("GM_MAIL_URL", {}).get("source") == "literal" and env_by_key["GM_MAIL_URL"].get("value") == expected_url, "mail_sender API URL must use the canonical HTTPS endpoint for its environment.")
+        _require(env_by_key.get("GM_MAIL_PRODUCT_TOKEN", {}).get("source") == "generated_secret", "mail_sender product credential must be a stable generated backend secret.")
+        _require(env_by_key.get("GM_MAIL_FROM", {}).get("source") == "literal" and env_by_key["GM_MAIL_FROM"].get("value", "").lower() == sender_from.lower(), "mail_sender sender must match GM_MAIL_FROM.")
+
     return {
         "topology": topology,
         "product": product,
@@ -653,6 +680,7 @@ def validate_manifest(raw: Any) -> dict[str, Any]:
         "domain_bindings": domain_bindings,
         "databases": databases,
         "redis": redis_resources,
+        **({"mail_sender": {"senders": list(senders), "from": sender_from, "daily_quota": quota}} if mail_sender is not None else {}),
         "backup": dict(backup),
         **({"expected_schema_revision": expected_schema_revision} if expected_schema_revision is not None else {}),
         **(
