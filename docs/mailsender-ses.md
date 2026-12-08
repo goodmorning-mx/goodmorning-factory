@@ -38,6 +38,42 @@ credential; retrieve it through the approved Coolify API workflow and never log
 it. Mail Sender stores EventBridge event IDs idempotently and distinguishes SES
 acceptance from recipient delivery.
 
+`production/mailsender-ses-events.template.json` provisions the configuration
+set, its SES EventBridge event destination, a rule filtered to that
+configuration set, the authenticated API destination, and an invocation role
+limited to that API destination. Before deploying the stack:
+
+1. Copy the production `MAILSENDER_EVENT_TOKEN` from the approved Coolify secret
+   read workflow into an AWS Secrets Manager secret. Store the token as the
+   entire `SecretString`; do not put it in a shell command, CloudFormation
+   parameter value, or GitHub file.
+2. Validate the template with
+   `aws cloudformation validate-template --region us-east-1
+   --template-body file://production/mailsender-ses-events.template.json`.
+3. Set `EVENT_TOKEN_SECRET_ARN` to the non-secret ARN from Secrets Manager and
+   deploy it with:
+
+   ```sh
+   aws cloudformation deploy \
+     --region us-east-1 \
+     --template-file production/mailsender-ses-events.template.json \
+     --stack-name goodmorning-mailsender-ses-events \
+     --capabilities CAPABILITY_IAM \
+     --parameter-overrides EventTokenSecretArn="$EVENT_TOKEN_SECRET_ARN"
+   ```
+
+   The stack's provisioning role needs `secretsmanager:GetSecretValue` on only
+   that token secret, in addition to the CloudFormation resource permissions.
+4. Confirm the stack outputs, SES configuration set destination, EventBridge
+   rule, API destination, and successful authenticated HTTPS invocation before
+   running a controlled send. The rule matches only SES events tagged with
+   `goodmorning-mailsender-production`.
+
+The template does not enable Mail Sender delivery. If the event rule must be
+rolled back, disable the rule first; this stops event delivery without
+changing message data or the SES identity. Keep the stack and configuration set
+in place while any production sender references that configuration set.
+
 ## DNS and release gate
 
 Create the SES identity for `notify.goodmorning.mx` in `us-east-1`, publish the
