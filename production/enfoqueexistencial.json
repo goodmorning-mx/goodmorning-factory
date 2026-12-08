@@ -35,7 +35,7 @@
         {
           "key": "CORS_ORIGINS",
           "source": "literal",
-          "value": "https://enfoqueexistencial.goodmorning.mx"
+          "value": "https://enfoqueexistencial.goodmorning.mx,https://yoexistocdmx.com,https://www.yoexistocdmx.com"
         },
         {
           "key": "GM_AUTH_JWT_SECRET",
@@ -129,6 +129,17 @@
         "factory_api": "^1.0",
         "products": ["*"]
       }
+    }
+  ],
+  "domain_bindings": [
+    {
+      "apex": "yoexistocdmx.com",
+      "aliases": [
+        "www.yoexistocdmx.com"
+      ],
+      "application": "frontend",
+      "environment": "production",
+      "desired_state": "active"
     }
   ]
 }
