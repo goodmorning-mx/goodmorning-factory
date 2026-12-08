@@ -48,6 +48,8 @@ MANAGED_SECRET_BINDINGS = {
     "goodmorning/stripe-webhook-secret": "GOODMORNING_MANAGED_STRIPE_WEBHOOK_SECRET",
     "goodmorning/cv/production/stripe-secret-key": "GOODMORNING_MANAGED_CV_PRODUCTION_STRIPE_SECRET_KEY",
     "goodmorning/cv/production/stripe-webhook-secret": "GOODMORNING_MANAGED_CV_PRODUCTION_STRIPE_WEBHOOK_SECRET",
+    "goodmorning/mailsender/production/aws-access-key-id": "GOODMORNING_MANAGED_MAILSENDER_PRODUCTION_AWS_ACCESS_KEY_ID",
+    "goodmorning/mailsender/production/aws-secret-access-key": "GOODMORNING_MANAGED_MAILSENDER_PRODUCTION_AWS_SECRET_ACCESS_KEY",
     "hosting/admin-bootstrap-password-hash": "HOSTING_ADMIN_BOOTSTRAP_PASSWORD_HASH",
 }
 

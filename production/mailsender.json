@@ -157,6 +157,28 @@
           "key": "MAIL_TRANSPORT",
           "source": "literal",
           "value": "disabled"
+        },
+        {
+          "key": "SES_REGION",
+          "source": "literal",
+          "value": "us-east-1"
+        },
+        {
+          "key": "SES_CONFIGURATION_SET",
+          "source": "literal",
+          "value": "goodmorning-mailsender-production"
+        },
+        {
+          "key": "AWS_ACCESS_KEY_ID",
+          "source": "managed_secret",
+          "binding": "goodmorning/mailsender/production/aws-access-key-id",
+          "optional": true
+        },
+        {
+          "key": "AWS_SECRET_ACCESS_KEY",
+          "source": "managed_secret",
+          "binding": "goodmorning/mailsender/production/aws-secret-access-key",
+          "optional": true
         }
       ],
       "dependencies": [
