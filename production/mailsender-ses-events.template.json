@@ -1,0 +1,127 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "SES event publishing and authenticated EventBridge delivery for GoodMorning Mail Sender production.",
+  "Parameters": {
+    "ConfigurationSetName": {
+      "Type": "String",
+      "Default": "goodmorning-mailsender-production",
+      "AllowedPattern": "[A-Za-z0-9_-]+"
+    },
+    "EventTokenSecretArn": {
+      "Type": "String",
+      "Description": "Secrets Manager ARN whose SecretString is the production Mail Sender event token."
+    }
+  },
+  "Resources": {
+    "MailSenderConfigurationSet": {
+      "Type": "AWS::SES::ConfigurationSet",
+      "Properties": {
+        "Name": { "Ref": "ConfigurationSetName" }
+      }
+    },
+    "MailSenderSesEventDestination": {
+      "Type": "AWS::SES::ConfigurationSetEventDestination",
+      "Properties": {
+        "ConfigurationSetName": { "Ref": "MailSenderConfigurationSet" },
+        "EventDestination": {
+          "Name": "goodmorning-mailsender-eventbridge",
+          "Enabled": true,
+          "MatchingEventTypes": ["SEND", "DELIVERY", "BOUNCE", "COMPLAINT", "REJECT", "DELIVERY_DELAY"],
+          "EventBridgeDestination": {
+            "EventBusArn": {
+              "Fn::Sub": "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-bus/default"
+            }
+          }
+        }
+      }
+    },
+    "MailSenderEventConnection": {
+      "Type": "AWS::Events::Connection",
+      "Properties": {
+        "Name": "goodmorning-mailsender-production",
+        "AuthorizationType": "API_KEY",
+        "AuthParameters": {
+          "ApiKeyAuthParameters": {
+            "ApiKeyName": "Authorization",
+            "ApiKeyValue": {
+              "Fn::Sub": "Bearer {{resolve:secretsmanager:${EventTokenSecretArn}:SecretString}}"
+            }
+          }
+        }
+      }
+    },
+    "MailSenderApiDestination": {
+      "Type": "AWS::Events::ApiDestination",
+      "Properties": {
+        "Name": "goodmorning-mailsender-production",
+        "ConnectionArn": { "Fn::GetAtt": ["MailSenderEventConnection", "Arn"] },
+        "HttpMethod": "POST",
+        "InvocationEndpoint": "https://api.mailsender.goodmorning.mx/v1/events/ses",
+        "InvocationRateLimitPerSecond": 10
+      }
+    },
+    "MailSenderEventInvokeRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [{
+            "Effect": "Allow",
+            "Principal": { "Service": "events.amazonaws.com" },
+            "Action": "sts:AssumeRole"
+          }]
+        },
+        "Policies": [{
+          "PolicyName": "InvokeMailSenderSesApiDestination",
+          "PolicyDocument": {
+            "Version": "2012-10-17",
+            "Statement": [{
+              "Effect": "Allow",
+              "Action": "events:InvokeApiDestination",
+              "Resource": { "Fn::GetAtt": ["MailSenderApiDestination", "Arn"] }
+            }]
+          }
+        }]
+      }
+    },
+    "MailSenderSesEventRule": {
+      "Type": "AWS::Events::Rule",
+      "Properties": {
+        "Name": "goodmorning-mailsender-production-ses-events",
+        "EventPattern": {
+          "source": ["aws.ses"],
+          "detail-type": [
+            "Email Sent",
+            "Email Delivered",
+            "Email Bounced",
+            "Email Complaint Received",
+            "Email Rejected",
+            "Email Delivery Delayed"
+          ],
+          "detail": {
+            "mail": {
+              "tags": {
+                "ses:configuration-set": ["goodmorning-mailsender-production"]
+              }
+            }
+          }
+        },
+        "Targets": [{
+          "Id": "MailSenderApiDestination",
+          "Arn": { "Fn::GetAtt": ["MailSenderApiDestination", "Arn"] },
+          "RoleArn": { "Fn::GetAtt": ["MailSenderEventInvokeRole", "Arn"] },
+          "RetryPolicy": {
+            "MaximumEventAgeInSeconds": 86400,
+            "MaximumRetryAttempts": 12
+          }
+        }]
+      },
+      "DependsOn": ["MailSenderSesEventDestination"]
+    }
+  },
+  "Outputs": {
+    "ConfigurationSetName": { "Value": { "Ref": "MailSenderConfigurationSet" } },
+    "ApiDestinationArn": { "Value": { "Fn::GetAtt": ["MailSenderApiDestination", "Arn"] } },
+    "EventRuleArn": { "Value": { "Fn::GetAtt": ["MailSenderSesEventRule", "Arn"] } }
+  }
+}
