@@ -5,7 +5,8 @@
     "ConfigurationSetName": {
       "Type": "String",
       "Default": "goodmorning-mailsender-production",
-      "AllowedPattern": "[A-Za-z0-9_-]+"
+      "MaxLength": 64,
+      "AllowedPattern": "^[A-Za-z0-9_-]+$"
     },
     "EventTokenSecretArn": {
       "Type": "String",
@@ -101,7 +102,7 @@
           "detail": {
             "mail": {
               "tags": {
-                "ses:configuration-set": ["goodmorning-mailsender-production"]
+                "ses:configuration-set": [{ "Ref": "ConfigurationSetName" }]
               }
             }
           }

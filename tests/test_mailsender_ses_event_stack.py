@@ -42,7 +42,7 @@ class MailSenderSesEventStackTests(unittest.TestCase):
         self.assertIn("Email Complaint Received", rule["EventPattern"]["detail-type"])
         self.assertEqual(
             rule["EventPattern"]["detail"]["mail"]["tags"]["ses:configuration-set"],
-            ["goodmorning-mailsender-production"],
+            [{"Ref": "ConfigurationSetName"}],
         )
 
 
